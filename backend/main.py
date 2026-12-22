@@ -7,9 +7,9 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from src.audit.rule_engine import audit_record
@@ -21,7 +21,7 @@ from src.config import (
     RATE_CARDS_PATH,
     UPLOADS_DIR,
 )
-from src.dispute.memo_generator import generate_dispute_memo
+from src.dispute.memo_generator import generate_dispute_memo, render_dispute_pdf_bytes
 from src.extraction.pdf_parser import extract_packet
 from src.matching.entity_resolver import EntityResolver
 from src.ml.train_evaluate import load_model_bundle, score_single_record
@@ -264,6 +264,48 @@ async def audit_uploaded_pdfs(
         return _audit_single_packet(saved["bol"], saved["pod"], saved["invoice"])
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Failed to audit uploaded PDFs: {exc}") from exc
+
+
+@app.get("/api/packets/{shipment_id}/dispute-pdf")
+def download_packet_dispute_pdf(shipment_id: str) -> Response:
+    """Generate and download a formatted Dispute Letter PDF for a sample packet."""
+    _ensure_loaded()
+    assert _state.manifest_map is not None
+    pkt = _state.manifest_map.get(shipment_id)
+    if not pkt:
+        raise HTTPException(status_code=404, detail=f"Packet {shipment_id} not found.")
+    gt = pkt["ground_truth"]
+    result = _audit_single_packet(
+        _resolve_path(pkt["files"]["bol"]),
+        _resolve_path(pkt["files"]["pod"]),
+        _resolve_path(pkt["files"]["invoice"]),
+        is_duplicate_ref=int(gt.get("is_duplicate_ref", 0)),
+    )
+    pdf_bytes = render_dispute_pdf_bytes(
+        result["record"], result["dispute_memo"], result["rules"]["findings"]
+    )
+    filename = f"Dispute_{result['invoice_id']}.pdf".replace("/", "_")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/audit/dispute-pdf")
+def download_custom_dispute_pdf(payload: dict[str, Any] = Body(...)) -> Response:
+    """Generate and download a Dispute Letter PDF from a live uploaded audit result."""
+    record = payload.get("record") or {}
+    memo = payload.get("dispute_memo") or {}
+    findings = (payload.get("rules") or {}).get("findings") or []
+    pdf_bytes = render_dispute_pdf_bytes(record, memo, findings)
+    inv_id = str(record.get("invoice_id", "invoice")).replace("/", "_")
+    filename = f"Dispute_{inv_id}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get("/api/plots/{filename}")

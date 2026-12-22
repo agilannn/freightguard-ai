@@ -163,6 +163,7 @@ function StatusBadge({ status, flagged }) {
 
 function AuditDetailView({ detail }) {
   const [copied, setCopied] = useState(false)
+  const [pdfBusy, setPdfBusy] = useState(false)
   if (!detail) return null
 
   const risk = riskLabel(detail.ml.risk_score)
@@ -170,6 +171,35 @@ function AuditDetailView({ detail }) {
     await navigator.clipboard.writeText(detail.dispute_memo.memo_text)
     setCopied(true)
     setTimeout(() => setCopied(false), 1800)
+  }
+
+  const downloadPdf = async () => {
+    setPdfBusy(true)
+    try {
+      const res = await fetch('/api/audit/dispute-pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          record: detail.record,
+          dispute_memo: detail.dispute_memo,
+          rules: detail.rules,
+        }),
+      })
+      if (!res.ok) throw new Error('Could not generate PDF.')
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `Dispute_${detail.invoice_id || 'letter'}.pdf`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      alert(err.message || 'Failed to download PDF.')
+    } finally {
+      setPdfBusy(false)
+    }
   }
 
   return (
@@ -400,9 +430,14 @@ function AuditDetailView({ detail }) {
               Every amount and contract rule below comes directly from the attached documents.
             </div>
           </div>
-          <button className="btn btn-sm btn-primary" onClick={copyMemo}>
-            {copied ? 'Copied!' : 'Copy Letter'}
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-sm" onClick={copyMemo}>
+              {copied ? 'Copied!' : 'Copy Letter'}
+            </button>
+            <button className="btn btn-sm btn-primary" onClick={downloadPdf} disabled={pdfBusy}>
+              {pdfBusy ? 'Preparing PDF…' : 'Download PDF'}
+            </button>
+          </div>
         </div>
         <div className="panel-body">
           <pre className="memo-box">{detail.dispute_memo.memo_text}</pre>
