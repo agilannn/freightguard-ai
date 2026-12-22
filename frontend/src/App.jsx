@@ -15,6 +15,50 @@ const INR2 = new Intl.NumberFormat('en-IN', {
 
 const pct = (v) => `${(Number(v || 0) * 100).toFixed(1)}%`
 
+const CITY_NAMES = {
+  INNSA: 'Mumbai (Nhava Sheva)',
+  INMAA: 'Chennai',
+  INDEL: 'Delhi',
+  INBLR: 'Bengaluru',
+  INCCU: 'Kolkata',
+  INHYD: 'Hyderabad',
+  INPNQ: 'Pune',
+  INAMD: 'Ahmedabad',
+}
+
+const CITY_SHORT = {
+  INNSA: 'Mumbai',
+  INMAA: 'Chennai',
+  INDEL: 'Delhi',
+  INBLR: 'Bengaluru',
+  INCCU: 'Kolkata',
+  INHYD: 'Hyderabad',
+  INPNQ: 'Pune',
+  INAMD: 'Ahmedabad',
+}
+
+const MODE_LABELS = {
+  FTL: 'Full Truck',
+  LTL: 'Shared Truck',
+  'Container-20ft': '20ft Container',
+  'Container-40ft': '40ft Container',
+  'Cold-Chain': 'Cold-Chain Truck',
+}
+
+const cityName = (code) => CITY_NAMES[code] || code || 'Unknown'
+const cityShort = (code) => CITY_SHORT[code] || code || 'Unknown'
+const modeLabel = (m) => MODE_LABELS[m] || m
+
+const FINDING_SIMPLE_TEXT = {
+  DUPLICATE_INVOICE: 'This shipment was already billed before using the same pickup receipt. Do not pay it twice.',
+  RATE_OVERCHARGE: 'The carrier charged a higher base route price than agreed in your contract.',
+  FSC_DRIFT: 'The fuel charge added to this bill is higher than the agreed fuel rate in your contract.',
+  WEIGHT_INFLATION: 'The carrier billed for a heavier weight than what was verified at pickup.',
+  PHANTOM_DETENTION: 'The carrier charged for more waiting hours than the delivery gate log shows.',
+  QTY_MISMATCH: 'Fewer cartons arrived at delivery than were shipped, so you should pay less.',
+  UNCONTRACTED_ACCESSORIAL: 'An extra fee was added that is not listed as approved in your contract.',
+}
+
 const ERROR_LABELS = {
   CLEAN: {
     name: 'No Problem (Correct Bill)',
@@ -137,9 +181,17 @@ function AuditDetailView({ detail }) {
             <h3 className="panel-title">
               Bill {detail.invoice_id} &middot; {detail.record.carrier_name}
             </h3>
-            <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 2 }}>
-              Route: {detail.record.origin} &rarr; {detail.record.destination} ({detail.record.mode}) &middot; Contract{' '}
-              <code>{detail.record.contract_id}</code>
+            <div className="route-bar">
+              <span className="route-chip">
+                <strong>From:</strong> {cityName(detail.record.origin)}
+              </span>
+              <span className="route-arrow">&rarr;</span>
+              <span className="route-chip">
+                <strong>To:</strong> {cityName(detail.record.destination)}
+              </span>
+              <span style={{ color: '#64748b', fontSize: 12 }}>
+                &middot; {modeLabel(detail.record.mode)} &middot; Contract {detail.record.contract_id}
+              </span>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -231,12 +283,16 @@ function AuditDetailView({ detail }) {
               <strong>{detail.record.carrier_name}</strong>
             </span>
             <span>
-              <strong>From:</strong> &ldquo;{detail.matching.entity_resolution.origin.raw}&rdquo; &rarr;{' '}
-              <code>{detail.matching.entity_resolution.origin.hub_code}</code>
+              <strong>From (Pickup):</strong> {cityName(detail.matching.entity_resolution.origin.hub_code)}
+              {detail.matching.entity_resolution.origin.raw !== cityName(detail.matching.entity_resolution.origin.hub_code) && (
+                <span style={{ color: '#64748b' }}> (written on bill as &ldquo;{detail.matching.entity_resolution.origin.raw}&rdquo;)</span>
+              )}
             </span>
             <span>
-              <strong>To:</strong> &ldquo;{detail.matching.entity_resolution.destination.raw}&rdquo; &rarr;{' '}
-              <code>{detail.matching.entity_resolution.destination.hub_code}</code>
+              <strong>To (Delivery):</strong> {cityName(detail.matching.entity_resolution.destination.hub_code)}
+              {detail.matching.entity_resolution.destination.raw !== cityName(detail.matching.entity_resolution.destination.hub_code) && (
+                <span style={{ color: '#64748b' }}> (written on bill as &ldquo;{detail.matching.entity_resolution.destination.raw}&rdquo;)</span>
+              )}
             </span>
           </div>
         </div>
@@ -268,11 +324,30 @@ function AuditDetailView({ detail }) {
                   <div className="finding-head">
                     <strong>{friendlyError(f.category)}</strong>
                     <span className={`badge ${f.severity === 'MEDIUM' ? 'badge-warn' : 'badge-critical'}`}>
-                      Save {INR2.format(f.disputed_inr)}
+                      Overcharged {INR2.format(f.disputed_inr)}
                     </span>
                   </div>
-                  <p className="finding-detail">{f.detail}</p>
-                  <p className="finding-clause">Contract note ({f.clause}): &ldquo;{f.clause_text}&rdquo;</p>
+                  <p className="finding-detail">
+                    {FINDING_SIMPLE_TEXT[f.category] || f.detail}
+                  </p>
+                  <div className="finding-compare">
+                    <div className="compare-box">
+                      <div className="compare-label">Should Be</div>
+                      <div className="compare-val">{INR2.format(f.expected_inr)}</div>
+                    </div>
+                    <div className="compare-box">
+                      <div className="compare-label">Carrier Billed</div>
+                      <div className="compare-val">{INR2.format(f.billed_inr)}</div>
+                    </div>
+                    <div className="compare-box diff">
+                      <div className="compare-label">Ask Back</div>
+                      <div className="compare-val">{INR2.format(f.disputed_inr)}</div>
+                    </div>
+                  </div>
+                  <p className="finding-detail" style={{ fontSize: 12, color: '#475569' }}>
+                    <strong>Proof from files:</strong> {f.detail}
+                  </p>
+                  <p className="finding-clause">Contract rule: {f.clause_text}</p>
                 </div>
               ))
             )}
@@ -718,9 +793,13 @@ export default function App() {
                         </div>
                         <div className="packet-meta" style={{ marginTop: 3 }}>
                           <span>
-                            {p.origin}&rarr;{p.destination} &middot; {friendlyError(p.error_type)}
+                            <strong>From:</strong> {cityShort(p.origin)} &rarr; <strong>To:</strong> {cityShort(p.destination)}
                           </span>
                           <span>Risk: {risk.text}</span>
+                        </div>
+                        <div className="packet-meta" style={{ marginTop: 2 }}>
+                          <span>{friendlyError(p.error_type)}</span>
+                          <span>{modeLabel(p.mode)}</span>
                         </div>
                       </div>
                     )
