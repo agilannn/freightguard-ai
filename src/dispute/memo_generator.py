@@ -60,7 +60,7 @@ def generate_dispute_memo(
     if findings:
         subject = f"Formal Billing Dispute — Invoice {inv_id} | Claimed Deduction: INR {disputed:,.2f}"
     else:
-        subject = f"Audit Hold (ML Anomaly Review) — Invoice {inv_id} | Risk Score: {ml_prob:.0%}"
+        subject = f"Audit Hold (Closer Review Needed) — Invoice {inv_id} | Risk Level: {ml_prob:.0%}"
 
     cited_clauses = sorted({f["clause"] for f in findings})
     lines = [
@@ -99,14 +99,14 @@ def generate_dispute_memo(
             lines.append("")
 
     if ml_result and (ml_flagged or ml_prob >= 0.45):
-        lines.append("ML ANOMALY RISK ASSESSMENT")
+        lines.append("ADDITIONAL RISK CHECK SUMMARY")
         lines.append("-" * 58)
-        lines.append(f"Combined ML Risk Score: {ml_prob:.1%} (Flagged: {ml_flagged})")
+        lines.append(f"Overall Risk Level: {ml_prob:.1%} (Needs Review: {'Yes' if ml_flagged else 'No'})")
         drivers = ml_result.get("top_drivers", [])
         if drivers:
-            lines.append("Top Risk Drivers:")
+            lines.append("Main Signals Checked:")
             for d in drivers:
-                lines.append(f"  - {d['feature']}: value={d['value']} (impact={d['impact']:+.3f})")
+                lines.append(f"  - {d['feature'].replace('_', ' ')}: {d['value']}")
         lines.append("")
 
     lines.extend(
@@ -120,7 +120,7 @@ def generate_dispute_memo(
                 else "Please hold payment pending auditor verification of minor stacked rate, fuel, weight, and detention variances."
             ),
             "",
-            "Prepared automatically by FreightGuard AI (grounded in verified PDF evidence & contract rate card).",
+            "Prepared automatically by FreightGuard (based on attached PDFs and agreed contract).",
         ]
     )
 

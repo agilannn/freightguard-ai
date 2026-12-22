@@ -15,14 +15,105 @@ const INR2 = new Intl.NumberFormat('en-IN', {
 
 const pct = (v) => `${(Number(v || 0) * 100).toFixed(1)}%`
 
+const ERROR_LABELS = {
+  CLEAN: {
+    name: 'No Problem (Correct Bill)',
+    hint: 'Matches the contract and delivery receipt.',
+  },
+  RATE_OVERCHARGE: {
+    name: 'Higher Base Price',
+    hint: 'Carrier charged more than the agreed route price.',
+  },
+  FSC_DRIFT: {
+    name: 'Extra Fuel Charge',
+    hint: 'Fuel surcharge % is higher than agreed in the contract.',
+  },
+  WEIGHT_INFLATION: {
+    name: 'Inflated Weight',
+    hint: 'Billed weight is higher than the pickup receipt weight.',
+  },
+  DUPLICATE_INVOICE: {
+    name: 'Duplicate Bill',
+    hint: 'Same shipment billed twice with a changed invoice number.',
+  },
+  PHANTOM_DETENTION: {
+    name: 'Wrong Waiting-Time Fee',
+    hint: 'Extra truck waiting hours do not match delivery gate times.',
+  },
+  QTY_MISMATCH: {
+    name: 'Missing or Damaged Cartons',
+    hint: 'Fewer cartons arrived than shipped, but full price was billed.',
+  },
+  UNCONTRACTED_ACCESSORIAL: {
+    name: 'Unapproved Extra Fee',
+    hint: 'An extra fee was added that is not allowed in the contract.',
+  },
+  SUBTLE_MARGIN_CREEP: {
+    name: 'Hidden Combined Overcharges',
+    hint: 'Small extra amounts added across several lines so normal checks miss them.',
+  },
+}
+
+const CHECK_LABELS = {
+  bol_ref_match: 'Pickup receipt number matches',
+  pod_ref_match: 'Delivery receipt number matches',
+  carrier_match: 'Same shipping company across files',
+  lane_match: 'Same pickup & delivery route',
+  contract_found: 'Agreed contract price list found',
+}
+
+const REASON_LABELS = {
+  total_vs_core_expected_ratio: 'Total bill vs. expected price',
+  stacked_variance_index: 'Combined small extra amounts',
+  is_duplicate_ref: 'Duplicate shipment reference',
+  qty_shortage_ratio: 'Missing cartons at delivery',
+  base_rate_diff_pct: 'Base price above contract',
+  fsc_diff_pp: 'Fuel charge above contract',
+  uncontracted_acc_flag: 'Unapproved extra fee included',
+  excess_det_hrs: 'Extra waiting hours billed',
+  weight_diff_pct: 'Weight higher than pickup slip',
+  accessorial_to_base_ratio: 'Size of extra service fee',
+  rate_per_km_inr: 'Price per kilometer',
+  det_over_base_ratio: 'Waiting fee vs. base price',
+}
+
+const friendlyError = (code) => ERROR_LABELS[code]?.name || code.replaceAll('_', ' ')
+
+const riskLabel = (score) => {
+  const s = Number(score || 0)
+  if (s >= 0.7) return { text: 'High', cls: 'badge-critical' }
+  if (s >= 0.4) return { text: 'Medium', cls: 'badge-warn' }
+  return { text: 'Low', cls: 'badge-clean' }
+}
+
+const formatDriverValue = (feature, value) => {
+  const v = Number(value || 0)
+  if (feature === 'is_duplicate_ref' || feature === 'uncontracted_acc_flag') {
+    return v >= 0.5 ? 'Yes' : 'No'
+  }
+  if (feature.includes('ratio') || feature.includes('diff_pct')) {
+    return `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`
+  }
+  if (feature === 'fsc_diff_pp') {
+    return `${v >= 0 ? '+' : ''}${v.toFixed(2)} pts`
+  }
+  if (feature === 'excess_det_hrs') {
+    return `${v >= 0 ? '+' : ''}${v.toFixed(1)} hrs`
+  }
+  if (feature === 'rate_per_km_inr') {
+    return `${INR.format(v)}/km`
+  }
+  return v.toFixed(2)
+}
+
 function StatusBadge({ status, flagged }) {
-  if (status === 'DISPUTE_OPENED') return <span className="badge badge-critical">Dispute Opened</span>
-  if (status === 'MANUAL_REVIEW_ML') return <span className="badge badge-warn">ML Anomaly Hold</span>
-  if (status === 'APPROVED') return <span className="badge badge-clean">Approved</span>
+  if (status === 'DISPUTE_OPENED') return <span className="badge badge-critical">Overcharge Found</span>
+  if (status === 'MANUAL_REVIEW_ML') return <span className="badge badge-warn">Needs Closer Check</span>
+  if (status === 'APPROVED') return <span className="badge badge-clean">Approved to Pay</span>
   return flagged ? (
-    <span className="badge badge-critical">Flagged</span>
+    <span className="badge badge-critical">Check Needed</span>
   ) : (
-    <span className="badge badge-clean">Clean</span>
+    <span className="badge badge-clean">Looks Good</span>
   )
 }
 
@@ -30,6 +121,7 @@ function AuditDetailView({ detail }) {
   const [copied, setCopied] = useState(false)
   if (!detail) return null
 
+  const risk = riskLabel(detail.ml.risk_score)
   const copyMemo = async () => {
     await navigator.clipboard.writeText(detail.dispute_memo.memo_text)
     setCopied(true)
@@ -38,84 +130,87 @@ function AuditDetailView({ detail }) {
 
   return (
     <div>
-      {/* Header summary */}
+      {/* Plain-English Summary Card */}
       <div className="panel">
         <div className="panel-header">
           <div>
             <h3 className="panel-title">
-              {detail.invoice_id} &middot; {detail.record.carrier_name}
+              Bill {detail.invoice_id} &middot; {detail.record.carrier_name}
             </h3>
-            <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              {detail.record.origin} &rarr; {detail.record.destination} ({detail.record.mode}) &middot; Contract{' '}
+            <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 2 }}>
+              Route: {detail.record.origin} &rarr; {detail.record.destination} ({detail.record.mode}) &middot; Contract{' '}
               <code>{detail.record.contract_id}</code>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <StatusBadge status={detail.status} flagged={detail.hybrid_flagged} />
             {detail.ground_truth_label && (
-              <span className="badge badge-neutral">GT: {detail.ground_truth_label}</span>
+              <span className="badge badge-neutral">
+                Sample case: {friendlyError(detail.ground_truth_label)}
+              </span>
             )}
           </div>
         </div>
         <div className="panel-body">
           <div className="kpi-grid" style={{ marginBottom: 14 }}>
             <div className="kpi-card accent-navy">
-              <div className="kpi-label">Billed Total</div>
+              <div className="kpi-label">Amount Billed</div>
               <div className="kpi-value" style={{ fontSize: 20 }}>
                 {INR2.format(detail.record.billed_total_inr)}
               </div>
-              <div className="kpi-meta">Contract Base: {INR.format(detail.record.contract_base_inr)}</div>
+              <div className="kpi-meta">Agreed base price: {INR.format(detail.record.contract_base_inr)}</div>
             </div>
             <div className="kpi-card accent-red">
-              <div className="kpi-label">Rule Disputed</div>
+              <div className="kpi-label">Suggested Deduction</div>
               <div className="kpi-value" style={{ fontSize: 20 }}>
                 {INR2.format(detail.rules.total_disputed_inr)}
               </div>
-              <div className="kpi-meta">{detail.rules.finding_count} clause violation(s)</div>
+              <div className="kpi-meta">
+                {detail.rules.finding_count === 0
+                  ? 'No direct contract rule broken'
+                  : `${detail.rules.finding_count} billing problem(s) found`}
+              </div>
             </div>
             <div className="kpi-card accent-amber">
-              <div className="kpi-label">ML Risk Score</div>
-              <div className="kpi-value" style={{ fontSize: 20 }}>
-                {pct(detail.ml.risk_score)}
+              <div className="kpi-label">Overcharge Risk</div>
+              <div className="kpi-value" style={{ fontSize: 20, display: 'flex', alignItems: 'center', gap: 8 }}>
+                {risk.text} <span className={`badge ${risk.cls}`}>{pct(detail.ml.risk_score)}</span>
               </div>
-              <div className="kpi-meta">
-                HGB {pct(detail.ml.hgb_probability)} &middot; ISO {pct(detail.ml.iso_anomaly_score)}
-              </div>
+              <div className="kpi-meta">Based on comparison with normal bills</div>
             </div>
             <div className="kpi-card accent-teal">
-              <div className="kpi-label">3-Way Match</div>
+              <div className="kpi-label">Document Match</div>
               <div className="kpi-value" style={{ fontSize: 20 }}>
-                {pct(detail.matching.match_confidence)}
+                {detail.matching.matched ? 'Matched' : 'Mismatch'}
               </div>
-              <div className="kpi-meta">
-                {detail.matching.matched ? 'All docs reconciled' : 'Check mismatch'}
-              </div>
+              <div className="kpi-meta">Confidence: {pct(detail.matching.match_confidence)}</div>
             </div>
           </div>
 
           {detail.pdf_urls && (
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: '#64748b', marginRight: 4 }}>Open original files:</span>
               <a className="btn btn-sm" href={detail.pdf_urls.bol} target="_blank" rel="noreferrer">
-                View BoL PDF
+                Pickup Receipt (BoL)
               </a>
               <a className="btn btn-sm" href={detail.pdf_urls.pod} target="_blank" rel="noreferrer">
-                View POD PDF
+                Delivery Receipt (POD)
               </a>
               <a className="btn btn-sm" href={detail.pdf_urls.invoice} target="_blank" rel="noreferrer">
-                View Invoice PDF
+                Shipping Bill (Invoice)
               </a>
             </div>
           )}
         </div>
       </div>
 
-      {/* 3-Way Entity Resolution Checks */}
+      {/* Document Matching Check */}
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">3-Way Matching & Entity Resolution</h3>
+          <h3 className="panel-title">Do All 3 Documents Match the Contract?</h3>
           <span style={{ fontSize: 12, color: '#64748b' }}>
-            Extractor Mean Conf: BoL {pct(detail.extraction.bol.mean_confidence)} &middot; POD{' '}
-            {pct(detail.extraction.pod.mean_confidence)} &middot; INV{' '}
+            Reading accuracy: BoL {pct(detail.extraction.bol.mean_confidence)} &middot; POD{' '}
+            {pct(detail.extraction.pod.mean_confidence)} &middot; Bill{' '}
             {pct(detail.extraction.invoice.mean_confidence)}
           </span>
         </div>
@@ -123,60 +218,61 @@ function AuditDetailView({ detail }) {
           <div className="check-grid" style={{ marginBottom: 12 }}>
             {Object.entries(detail.matching.checks).map(([key, ok]) => (
               <div key={key} className="check-pill">
-                <span>{key.replaceAll('_', ' ')}</span>
+                <span>{CHECK_LABELS[key] || key.replaceAll('_', ' ')}</span>
                 <span className={`badge ${ok ? 'badge-clean' : 'badge-critical'}`}>
-                  {ok ? 'PASS' : 'FAIL'}
+                  {ok ? 'YES' : 'NO'}
                 </span>
               </div>
             ))}
           </div>
           <div style={{ fontSize: 12.5, color: '#475569', display: 'flex', gap: 18, flexWrap: 'wrap' }}>
             <span>
-              <strong>Carrier:</strong> &ldquo;{detail.matching.entity_resolution.carrier.raw}&rdquo; &rarr;{' '}
-              <code>{detail.matching.entity_resolution.carrier.carrier_id}</code> (
-              {pct(detail.matching.entity_resolution.carrier.score)})
+              <strong>Name matched:</strong> &ldquo;{detail.matching.entity_resolution.carrier.raw}&rdquo; &rarr;{' '}
+              <strong>{detail.record.carrier_name}</strong>
             </span>
             <span>
-              <strong>Origin:</strong> &ldquo;{detail.matching.entity_resolution.origin.raw}&rdquo; &rarr;{' '}
+              <strong>From:</strong> &ldquo;{detail.matching.entity_resolution.origin.raw}&rdquo; &rarr;{' '}
               <code>{detail.matching.entity_resolution.origin.hub_code}</code>
             </span>
             <span>
-              <strong>Dest:</strong> &ldquo;{detail.matching.entity_resolution.destination.raw}&rdquo; &rarr;{' '}
+              <strong>To:</strong> &ldquo;{detail.matching.entity_resolution.destination.raw}&rdquo; &rarr;{' '}
               <code>{detail.matching.entity_resolution.destination.hub_code}</code>
             </span>
           </div>
         </div>
       </div>
 
-      {/* Findings + ML Drivers */}
+      {/* Billing Problems + Why It Was Flagged */}
       <div className="two-col">
         <div className="panel">
           <div className="panel-header">
-            <h3 className="panel-title">Contract Audit Findings</h3>
+            <h3 className="panel-title">Billing Problems Found</h3>
           </div>
           <div className="panel-body">
             {detail.rules.findings.length === 0 ? (
-              <div style={{ fontSize: 13, color: '#475569' }}>
-                No deterministic contract clause violations triggered.
-                {detail.ml.ml_flagged && (
-                  <strong style={{ display: 'block', marginTop: 6, color: '#b45309' }}>
-                    Flagged by ML anomaly model — probable subtle stacked margin creep.
-                  </strong>
+              <div style={{ fontSize: 13, color: '#475569', lineHeight: 1.5 }}>
+                {detail.ml.ml_flagged ? (
+                  <>
+                    No single contract limit was broken, <strong>but FreightGuard noticed several small extra amounts stacked together.</strong>
+                    <div style={{ marginTop: 6, color: '#b45309', fontWeight: 600 }}>
+                      Recommendation: Review this bill carefully before paying.
+                    </div>
+                  </>
+                ) : (
+                  'Everything matches the contract price list and delivery receipt. Safe to approve for payment.'
                 )}
               </div>
             ) : (
               detail.rules.findings.map((f, i) => (
                 <div key={i} className={`finding-card ${f.severity}`}>
                   <div className="finding-head">
-                    <strong>
-                      {f.category} ({f.clause})
-                    </strong>
+                    <strong>{friendlyError(f.category)}</strong>
                     <span className={`badge ${f.severity === 'MEDIUM' ? 'badge-warn' : 'badge-critical'}`}>
-                      {INR2.format(f.disputed_inr)}
+                      Save {INR2.format(f.disputed_inr)}
                     </span>
                   </div>
                   <p className="finding-detail">{f.detail}</p>
-                  <p className="finding-clause">&ldquo;{f.clause_text}&rdquo;</p>
+                  <p className="finding-clause">Contract note ({f.clause}): &ldquo;{f.clause_text}&rdquo;</p>
                 </div>
               ))
             )}
@@ -185,27 +281,30 @@ function AuditDetailView({ detail }) {
 
         <div className="panel">
           <div className="panel-header">
-            <h3 className="panel-title">ML Risk Explanation (Top Drivers)</h3>
+            <h3 className="panel-title">Why This Bill Was Flagged</h3>
           </div>
           <div className="panel-body">
+            <div style={{ fontSize: 12, color: '#64748b', marginBottom: 12 }}>
+              Compares key numbers on this bill against typical error-free shipments.
+            </div>
             {detail.ml.top_drivers.length === 0 ? (
-              <div style={{ fontSize: 13, color: '#475569' }}>All features near clean baseline.</div>
+              <div style={{ fontSize: 13, color: '#475569' }}>All numbers look completely normal.</div>
             ) : (
               detail.ml.top_drivers.map((d) => {
                 const width = Math.min(100, Math.abs(d.z_score) * 18)
-                const isRisky = d.z_score > 1.2
+                const isHigh = d.z_score > 1.2
                 return (
                   <div key={d.feature} className="meter-row">
-                    <div className="meter-head">
+                    <div className="reason-row">
                       <span>
-                        <code>{d.feature}</code>
+                        <strong>{REASON_LABELS[d.feature] || d.feature}</strong>
                       </span>
-                      <span style={{ color: '#475569' }}>
-                        val={d.value} &middot; z={d.z_score > 0 ? `+${d.z_score}` : d.z_score}
+                      <span className={`badge ${isHigh ? 'badge-critical' : 'badge-neutral'}`}>
+                        {formatDriverValue(d.feature, d.value)} &middot; {isHigh ? 'Unusual' : 'Normal'}
                       </span>
                     </div>
                     <div className="meter-track">
-                      <div className={`meter-fill ${isRisky ? 'danger' : ''}`} style={{ width: `${width}%` }} />
+                      <div className={`meter-fill ${isHigh ? 'danger' : ''}`} style={{ width: `${width}%` }} />
                     </div>
                   </div>
                 )
@@ -215,12 +314,19 @@ function AuditDetailView({ detail }) {
         </div>
       </div>
 
-      {/* Dispute Memo */}
+      {/* Ready-to-Send Letter */}
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">Grounded Dispute / Clearance Memo</h3>
-          <button className="btn btn-sm" onClick={copyMemo}>
-            {copied ? 'Copied!' : 'Copy Memo'}
+          <div>
+            <h3 className="panel-title">
+              {detail.status === 'APPROVED' ? 'Payment Approval Note' : 'Ready-to-Send Dispute Letter'}
+            </h3>
+            <div style={{ fontSize: 12, color: '#64748b' }}>
+              Every amount and contract rule below comes directly from the attached documents.
+            </div>
+          </div>
+          <button className="btn btn-sm btn-primary" onClick={copyMemo}>
+            {copied ? 'Copied!' : 'Copy Letter'}
           </button>
         </div>
         <div className="panel-body">
@@ -254,7 +360,7 @@ export default function App() {
   useEffect(() => {
     Promise.all([
       fetch('/api/overview').then((r) => {
-        if (!r.ok) throw new Error('Run python run_pipeline.py to generate artifacts first.')
+        if (!r.ok) throw new Error('Data is not ready yet. Run python run_pipeline.py first.')
         return r.json()
       }),
       fetch('/api/packets').then((r) => r.json()),
@@ -284,7 +390,7 @@ export default function App() {
   const filteredPackets = useMemo(() => {
     return packets.filter((p) => {
       if (filterMode === 'flagged' && !p.hybrid_flagged) return false
-      if (filterMode === 'ml_only' && !(p.ml_flagged && !p.rule_flagged)) return false
+      if (filterMode === 'hidden' && !(p.ml_flagged && !p.rule_flagged)) return false
       if (filterMode === 'clean' && p.hybrid_flagged) return false
       if (!search.trim()) return true
       const q = search.toLowerCase()
@@ -292,18 +398,18 @@ export default function App() {
         p.shipment_id.toLowerCase().includes(q) ||
         p.invoice_id.toLowerCase().includes(q) ||
         p.carrier_name.toLowerCase().includes(q) ||
-        p.error_type.toLowerCase().includes(q)
+        friendlyError(p.error_type).toLowerCase().includes(q)
       )
     })
   }, [packets, search, filterMode])
 
-  const hybridRow = overview?.model_comparison?.find((r) => r.model.includes('Hybrid'))
+  const smartRow = overview?.model_comparison?.find((r) => r.model.includes('Hybrid'))
   const rulesRow = overview?.model_comparison?.find((r) => r.model === 'Rules-Only')
 
   const handleUploadAudit = async (e) => {
     e.preventDefault()
     if (!bolFile || !podFile || !invFile) {
-      setUploadError('Please select all three PDF files (BoL, POD, and Invoice).')
+      setUploadError('Please choose all three PDF files: Pickup Receipt, Delivery Receipt, and Shipping Bill.')
       return
     }
     setUploadError('')
@@ -316,7 +422,7 @@ export default function App() {
     try {
       const res = await fetch('/api/audit/upload', { method: 'POST', body: form })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.detail || 'Upload audit failed.')
+      if (!res.ok) throw new Error(data.detail || 'Could not check uploaded PDFs.')
       setUploadResult(data)
     } catch (err) {
       setUploadError(err.message)
@@ -331,17 +437,17 @@ export default function App() {
         <div className="brand">
           <div className="brand-mark">FG</div>
           <div>
-            <div className="brand-title">FreightGuard AI</div>
-            <div className="brand-sub">Freight Audit &amp; 3-Way Document Reconciliation</div>
+            <div className="brand-title">FreightGuard</div>
+            <div className="brand-sub">Automated Shipping Bill Checker</div>
           </div>
         </div>
         <nav className="nav-tabs">
           {[
             ['overview', 'Overview'],
             ['packets', 'Audit Explorer'],
-            ['benchmarks', 'ML Benchmarks'],
-            ['upload', 'Live PDF Audit'],
-            ['contracts', 'Rate Cards'],
+            ['benchmarks', 'Test Results'],
+            ['upload', 'Check Your PDFs'],
+            ['contracts', 'Contracts'],
           ].map(([id, label]) => (
             <button
               key={id}
@@ -357,90 +463,144 @@ export default function App() {
       <main className="main-content">
         {error && <div className="error-banner">{error}</div>}
 
-        {!overview && !error && <div className="loading-state">Loading FreightGuard AI workspace&hellip;</div>}
+        {!overview && !error && <div className="loading-state">Loading FreightGuard dashboard&hellip;</div>}
 
         {/* OVERVIEW */}
         {overview && tab === 'overview' && (
           <>
-            <div className="page-header">
+            <div className="hero-card">
               <div>
-                <h1 className="page-title">Freight Audit Control Tower</h1>
-                <p className="page-desc">
-                  Hybrid deterministic contract rules + ML anomaly detection benchmarked on{' '}
-                  {overview.dataset_summary.total_shipments.toLocaleString()} shipments &amp;{' '}
-                  {overview.extraction_benchmark.n_pdfs} multi-document PDFs.
+                <h1>Stop Overpaying on Shipping Bills</h1>
+                <p>
+                  When a trucking company sends a bill, mistakes often hide inside PDFs — wrong prices,
+                  duplicate invoices, inflated weights, or extra waiting fees. FreightGuard reads your
+                  shipping documents, checks them against your contract, and writes a dispute letter
+                  in seconds.
                 </p>
               </div>
-              <button className="btn btn-primary" onClick={() => setTab('packets')}>
-                Inspect PDF Packets &rarr;
-              </button>
+              <div className="hero-actions">
+                <button className="btn btn-hero-light" onClick={() => setTab('packets')}>
+                  Try Sample Shipments &rarr;
+                </button>
+                <button className="btn btn-hero-outline" onClick={() => setTab('upload')}>
+                  Upload Your PDFs
+                </button>
+              </div>
+            </div>
+
+            <div className="steps-grid">
+              <div className="step-card">
+                <div className="step-num">1</div>
+                <h3 className="step-title">Read the 3 PDFs</h3>
+                <p className="step-desc">
+                  Opens the Pickup Receipt (BoL), Delivery Receipt (POD), and Shipping Bill (Invoice)
+                  to pull out prices, weights, and waiting hours.
+                </p>
+              </div>
+              <div className="step-card">
+                <div className="step-num">2</div>
+                <h3 className="step-title">Match to Your Contract</h3>
+                <p className="step-desc">
+                  Connects the right route and company even when names are spelled differently (like
+                  &ldquo;JNPT Nhava Sheva&rdquo; vs. &ldquo;INNSA&rdquo;).
+                </p>
+              </div>
+              <div className="step-card">
+                <div className="step-num">3</div>
+                <h3 className="step-title">Spot Billing Mistakes</h3>
+                <p className="step-desc">
+                  Checks 7 contract rules and also flags sneaky small overcharges stacked across
+                  multiple lines that normal checks miss.
+                </p>
+              </div>
+              <div className="step-card">
+                <div className="step-num">4</div>
+                <h3 className="step-title">Write the Dispute Letter</h3>
+                <p className="step-desc">
+                  Prepares a clear, ready-to-send email showing what was billed, what was agreed, and
+                  exactly how much should be refunded.
+                </p>
+              </div>
             </div>
 
             <div className="kpi-grid">
               <div className="kpi-card accent-teal">
-                <div className="kpi-label">Hybrid Recovery Rate</div>
-                <div className="kpi-value">{hybridRow?.recovery_rate_pct.toFixed(1)}%</div>
+                <div className="kpi-label">Overcharges Caught</div>
+                <div className="kpi-value">{smartRow?.recovery_rate_pct.toFixed(1)}%</div>
                 <div className="kpi-meta">
-                  {INR.format(hybridRow?.recovered_inr || 0)} recovered vs. {rulesRow?.recovery_rate_pct.toFixed(1)}% rules-only
+                  Of all extra charges in {overview.dataset_summary.test_size} test bills
                 </div>
               </div>
               <div className="kpi-card accent-navy">
-                <div className="kpi-label">Hybrid F1 Score</div>
-                <div className="kpi-value">{hybridRow?.f1.toFixed(4)}</div>
+                <div className="kpi-label">Money Saved (Test Set)</div>
+                <div className="kpi-value">{INR.format(smartRow?.recovered_inr || 0)}</div>
                 <div className="kpi-meta">
-                  Precision {hybridRow?.precision.toFixed(3)} &middot; Recall {hybridRow?.recall.toFixed(3)}
+                  Standard checks saved {INR.format(rulesRow?.recovered_inr || 0)}
                 </div>
               </div>
               <div className="kpi-card accent-amber">
-                <div className="kpi-label">Document Extraction F1</div>
-                <div className="kpi-value">{overview.extraction_benchmark.micro_f1?.toFixed(4)}</div>
+                <div className="kpi-label">PDF Reading Accuracy</div>
+                <div className="kpi-value">{pct(overview.extraction_benchmark.micro_f1)}</div>
                 <div className="kpi-meta">
-                  {overview.extraction_benchmark.n_pdfs} PDFs (BoL / POD / Invoice)
+                  Tested on {overview.extraction_benchmark.n_pdfs} sample PDF documents
                 </div>
               </div>
               <div className="kpi-card accent-red">
-                <div className="kpi-label">3-Way Entity Match Rate</div>
+                <div className="kpi-label">Documents Matched</div>
                 <div className="kpi-value">{pct(overview.matching_benchmark.full_match_rate)}</div>
                 <div className="kpi-meta">
-                  Carrier alias acc: {pct(overview.matching_benchmark.carrier_accuracy)}
+                  Even with different carrier &amp; port names
                 </div>
               </div>
             </div>
 
             <div className="panel">
               <div className="panel-header">
-                <h2 className="panel-title">Hold-Out Test Set Performance (Rules vs. ML vs. Hybrid)</h2>
-                <span style={{ fontSize: 12, color: '#64748b' }}>
-                  Test size: {overview.dataset_summary.test_size} shipments
-                </span>
+                <div>
+                  <h2 className="panel-title">Standard Checks vs. FreightGuard Smart Audit</h2>
+                  <div style={{ fontSize: 12, color: '#64748b' }}>
+                    Tested on {overview.dataset_summary.test_size} unseen sample shipments ({INR.format(smartRow?.total_leakage_inr || 0)} in overcharges)
+                  </div>
+                </div>
               </div>
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>Approach</th>
-                      <th className="num">Precision</th>
-                      <th className="num">Recall</th>
-                      <th className="num">F1</th>
-                      <th className="num">ROC-AUC</th>
-                      <th className="num">PR-AUC</th>
-                      <th className="num">Recovery %</th>
-                      <th className="num">Net Savings</th>
+                      <th>Checking Method</th>
+                      <th className="num">Mistakes Found</th>
+                      <th className="num">False Alarms</th>
+                      <th className="num">Money Saved</th>
+                      <th className="num">Money Missed</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {overview.model_comparison.map((r) => (
-                      <tr key={r.model} className={r.model.includes('Hybrid') ? 'highlight-row' : ''}>
-                        <td>{r.model}</td>
-                        <td className="num">{r.precision.toFixed(4)}</td>
-                        <td className="num">{r.recall.toFixed(4)}</td>
-                        <td className="num">{r.f1.toFixed(4)}</td>
-                        <td className="num">{r.roc_auc.toFixed(4)}</td>
-                        <td className="num">{r.pr_auc.toFixed(4)}</td>
-                        <td className="num">{r.recovery_rate_pct.toFixed(1)}%</td>
-                        <td className="num">{INR.format(r.net_savings_inr)}</td>
-                      </tr>
-                    ))}
+                    <tr>
+                      <td>
+                        <strong>Standard Rule Checks</strong>
+                        <div style={{ fontSize: 12, color: '#64748b' }}>Checks each contract rule one by one</div>
+                      </td>
+                      <td className="num">{rulesRow?.tp} / {(rulesRow?.tp || 0) + (rulesRow?.fn || 0)}</td>
+                      <td className="num">{rulesRow?.fp}</td>
+                      <td className="num">{INR.format(rulesRow?.recovered_inr || 0)}</td>
+                      <td className="num" style={{ color: '#b91c1c' }}>
+                        {INR.format(rulesRow?.missed_leakage_inr || 0)}
+                      </td>
+                    </tr>
+                    <tr className="highlight-row">
+                      <td>
+                        <strong>FreightGuard Smart Audit</strong>
+                        <div style={{ fontSize: 12, color: '#115e59', fontWeight: 400 }}>
+                          Contract rules + pattern check for hidden extra fees
+                        </div>
+                      </td>
+                      <td className="num">{smartRow?.tp} / {(smartRow?.tp || 0) + (smartRow?.fn || 0)}</td>
+                      <td className="num">{smartRow?.fp}</td>
+                      <td className="num">{INR.format(smartRow?.recovered_inr || 0)}</td>
+                      <td className="num" style={{ color: '#0f766e' }}>
+                        {INR.format(smartRow?.missed_leakage_inr || 0)}
+                      </td>
+                    </tr>
                   </tbody>
                 </table>
               </div>
@@ -448,18 +608,17 @@ export default function App() {
 
             <div className="panel">
               <div className="panel-header">
-                <h2 className="panel-title">Recall by Discrepancy Type (Why ML Matters)</h2>
+                <h2 className="panel-title">Types of Billing Mistakes We Catch</h2>
               </div>
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>Error Type</th>
-                      <th className="num">Test Count</th>
-                      <th className="num">Rules-Only Recall</th>
-                      <th className="num">ML-Only Recall</th>
-                      <th className="num">Hybrid Recall</th>
-                      <th className="num">Overcharge Exposure</th>
+                      <th>Billing Mistake</th>
+                      <th>What Happened</th>
+                      <th className="num">Standard Checks</th>
+                      <th className="num">FreightGuard</th>
+                      <th className="num">Extra Money Billed</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -471,11 +630,10 @@ export default function App() {
                           className={k === 'SUBTLE_MARGIN_CREEP' ? 'highlight-row' : ''}
                         >
                           <td>
-                            <code>{k}</code>
+                            <strong>{friendlyError(k)}</strong>
                           </td>
-                          <td className="num">{v.count}</td>
+                          <td style={{ color: '#475569' }}>{ERROR_LABELS[k]?.hint}</td>
                           <td className="num">{pct(v.rules_recall)}</td>
-                          <td className="num">{pct(v.ml_recall)}</td>
                           <td className="num">{pct(v.hybrid_recall)}</td>
                           <td className="num">{INR.format(v.total_overcharge_inr)}</td>
                         </tr>
@@ -492,15 +650,15 @@ export default function App() {
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">Interactive Audit Packet Explorer</h1>
+                <h1 className="page-title">Sample Shipment Audit Explorer</h1>
                 <p className="page-desc">
-                  Select any shipment packet to run live PDF extraction, 3-way fuzzy matching, rules + ML scoring, and view the grounded dispute memo.
+                  Pick any shipment on the left to see its PDFs, matching checks, billing problems, and dispute letter on the right.
                 </p>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <input
                   className="filter-input"
-                  placeholder="Search ID, carrier, error..."
+                  placeholder="Search bill, company, or mistake..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
@@ -509,63 +667,71 @@ export default function App() {
                   value={filterMode}
                   onChange={(e) => setFilterMode(e.target.value)}
                 >
-                  <option value="all">All ({packets.length})</option>
-                  <option value="flagged">Flagged (Hybrid)</option>
-                  <option value="ml_only">Caught by ML Only</option>
-                  <option value="clean">Clean / Approved</option>
+                  <option value="all">All Shipments ({packets.length})</option>
+                  <option value="flagged">Needs Attention</option>
+                  <option value="hidden">Hidden Combined Overcharges Only</option>
+                  <option value="clean">Approved / OK</option>
                 </select>
               </div>
+            </div>
+
+            <div className="helper-banner">
+              <strong>How to use this page:</strong> Click any bill in the list to run a live check on its 3 PDF documents.
+              Look for <strong>&ldquo;Needs Closer Check&rdquo;</strong> badges — those are subtle extra charges that standard rules would miss.
             </div>
 
             <div className="inspector-layout">
               <div className="panel">
                 <div className="panel-header">
-                  <h3 className="panel-title">PDF Packets ({filteredPackets.length})</h3>
+                  <h3 className="panel-title">Shipments ({filteredPackets.length})</h3>
                 </div>
                 <div className="packet-list">
-                  {filteredPackets.map((p) => (
-                    <div
-                      key={p.shipment_id}
-                      className={`packet-item ${selectedId === p.shipment_id ? 'active' : ''}`}
-                      onClick={() => setSelectedId(p.shipment_id)}
-                    >
-                      <div className="packet-top">
-                        <strong>{p.invoice_id}</strong>
-                        <span
-                          className={`badge ${
-                            p.rule_flagged
-                              ? 'badge-critical'
+                  {filteredPackets.map((p) => {
+                    const risk = riskLabel(p.ml_risk_score)
+                    return (
+                      <div
+                        key={p.shipment_id}
+                        className={`packet-item ${selectedId === p.shipment_id ? 'active' : ''}`}
+                        onClick={() => setSelectedId(p.shipment_id)}
+                      >
+                        <div className="packet-top">
+                          <strong>{p.invoice_id}</strong>
+                          <span
+                            className={`badge ${
+                              p.rule_flagged
+                                ? 'badge-critical'
+                                : p.ml_flagged
+                                ? 'badge-warn'
+                                : 'badge-clean'
+                            }`}
+                          >
+                            {p.rule_flagged
+                              ? 'Overcharge Found'
                               : p.ml_flagged
-                              ? 'badge-warn'
-                              : 'badge-clean'
-                          }`}
-                        >
-                          {p.rule_flagged
-                            ? 'Rule Flag'
-                            : p.ml_flagged
-                            ? 'ML Hold'
-                            : 'Clean'}
-                        </span>
+                              ? 'Check Closely'
+                              : 'Looks Good'}
+                          </span>
+                        </div>
+                        <div className="packet-meta">
+                          <span>{p.carrier_name}</span>
+                          <span>{INR.format(p.billed_total_inr)}</span>
+                        </div>
+                        <div className="packet-meta" style={{ marginTop: 3 }}>
+                          <span>
+                            {p.origin}&rarr;{p.destination} &middot; {friendlyError(p.error_type)}
+                          </span>
+                          <span>Risk: {risk.text}</span>
+                        </div>
                       </div>
-                      <div className="packet-meta">
-                        <span>{p.carrier_name}</span>
-                        <span>{INR.format(p.billed_total_inr)}</span>
-                      </div>
-                      <div className="packet-meta" style={{ marginTop: 3 }}>
-                        <span>
-                          {p.origin}&rarr;{p.destination} &middot; <code>{p.error_type}</code>
-                        </span>
-                        <span>Risk {pct(p.ml_risk_score)}</span>
-                      </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
 
               <div>
                 {detailLoading ? (
                   <div className="panel">
-                    <div className="loading-state">Running extraction, matching &amp; audit pipeline&hellip;</div>
+                    <div className="loading-state">Checking documents, matching contract, and preparing report&hellip;</div>
                   </div>
                 ) : (
                   <AuditDetailView detail={packetDetail} />
@@ -575,49 +741,49 @@ export default function App() {
           </>
         )}
 
-        {/* BENCHMARKS */}
+        {/* TEST RESULTS */}
         {overview && tab === 'benchmarks' && (
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">ML &amp; AI Benchmark Visualizations</h1>
+                <h1 className="page-title">Test Results &amp; Visual Charts</h1>
                 <p className="page-desc">
-                  Publication-ready plots generated directly by <code>python run_pipeline.py</code> from the hold-out test split.
+                  Summary of how well FreightGuard caught billing errors and saved money across {overview.dataset_summary.test_size} unseen sample shipments.
                 </p>
               </div>
             </div>
 
             <div className="plots-grid" style={{ marginBottom: 20 }}>
               <div className="plot-card">
-                <img src="/api/plots/model_comparison.png" alt="Model comparison chart" />
+                <img src="/api/plots/error_type_recall.png" alt="Mistakes caught by type" />
                 <div className="plot-caption">
-                  Precision, Recall, F1, and PR-AUC across deterministic rules, unsupervised Isolation Forest, Random Forest, HistGradientBoosting, and Hybrid.
+                  FreightGuard catches <strong>Hidden Combined Overcharges</strong> that slip past standard rule checks.
                 </div>
               </div>
               <div className="plot-card">
-                <img src="/api/plots/error_type_recall.png" alt="Recall by discrepancy type" />
+                <img src="/api/plots/financial_recovery.png" alt="Money saved vs missed" />
                 <div className="plot-caption">
-                  Hybrid (Rules + ML) closes the blind spot on <strong>SUBTLE_MARGIN_CREEP</strong> — small stacked variances under individual rule thresholds.
+                  Comparison of money recovered versus money missed on the unseen test bills (in ₹ Lakhs).
                 </div>
               </div>
               <div className="plot-card">
-                <img src="/api/plots/financial_recovery.png" alt="Financial recovery chart" />
+                <img src="/api/plots/model_comparison.png" alt="Accuracy comparison" />
                 <div className="plot-caption">
-                  Financial impact in INR Lakhs comparing recovered overcharges against missed leakage on the hold-out test set.
+                  Overall checking performance across standard rules and automated pattern-checking methods.
                 </div>
               </div>
             </div>
 
             <div className="panel">
               <div className="panel-header">
-                <h2 className="panel-title">Top Engineered Feature Importances (Random Forest)</h2>
+                <h2 className="panel-title">Strongest Clues Used to Spot Billing Errors</h2>
               </div>
               <div className="panel-body">
                 {overview.feature_importances.map((f) => (
                   <div key={f.feature} className="meter-row">
                     <div className="meter-head">
-                      <code>{f.feature}</code>
-                      <span>{(f.importance * 100).toFixed(2)}%</span>
+                      <strong>{REASON_LABELS[f.feature] || f.feature}</strong>
+                      <span>{(f.importance * 100).toFixed(1)}% weight</span>
                     </div>
                     <div className="meter-track">
                       <div
@@ -637,14 +803,14 @@ export default function App() {
           </>
         )}
 
-        {/* LIVE UPLOAD */}
+        {/* CHECK YOUR PDFS */}
         {tab === 'upload' && (
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">Live 3-Way PDF Upload &amp; Audit</h1>
+                <h1 className="page-title">Check Your Own Shipping PDFs</h1>
                 <p className="page-desc">
-                  Upload any BoL, POD, and Freight Invoice PDF (try downloading one from Audit Explorer) to run the full pipeline live.
+                  Upload a Pickup Receipt, Delivery Receipt, and Shipping Bill to test them right now. You can also download sample PDFs from the Audit Explorer tab.
                 </p>
               </div>
             </div>
@@ -655,20 +821,20 @@ export default function App() {
                 <form onSubmit={handleUploadAudit}>
                   <div className="upload-grid">
                     <div className="upload-slot">
-                      <label>1. Bill of Lading (BoL PDF)</label>
+                      <label>1. Pickup Receipt (BoL PDF)</label>
                       <input type="file" accept=".pdf" onChange={(e) => setBolFile(e.target.files?.[0] || null)} />
                     </div>
                     <div className="upload-slot">
-                      <label>2. Proof of Delivery (POD PDF)</label>
+                      <label>2. Delivery Receipt (POD PDF)</label>
                       <input type="file" accept=".pdf" onChange={(e) => setPodFile(e.target.files?.[0] || null)} />
                     </div>
                     <div className="upload-slot">
-                      <label>3. Freight Invoice (PDF)</label>
+                      <label>3. Shipping Bill (Invoice PDF)</label>
                       <input type="file" accept=".pdf" onChange={(e) => setInvFile(e.target.files?.[0] || null)} />
                     </div>
                   </div>
                   <button className="btn btn-primary" type="submit" disabled={uploadBusy}>
-                    {uploadBusy ? 'Running Audit Pipeline…' : 'Run Live 3-Way Audit'}
+                    {uploadBusy ? 'Checking documents…' : 'Check These 3 PDFs'}
                   </button>
                 </form>
               </div>
@@ -683,9 +849,9 @@ export default function App() {
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">Carrier Rate Cards &amp; Contract Clauses</h1>
+                <h1 className="page-title">Agreed Carrier Contracts</h1>
                 <p className="page-desc">
-                  Structured contract knowledge base powering 3-way matching, deterministic rule verification, and grounded dispute memos.
+                  These are the price lists, accepted company names, allowed extra fees, and rules used to check every bill.
                 </p>
               </div>
             </div>
@@ -696,25 +862,25 @@ export default function App() {
                     <div>
                       <h3 className="panel-title">{c.carrier_name}</h3>
                       <div style={{ fontSize: 12, color: '#64748b' }}>
-                        <code>{c.contract_id}</code> &middot; {c.lane_count} contracted lanes
+                        Contract <code>{c.contract_id}</code> &middot; {c.lane_count} agreed routes
                       </div>
                     </div>
                     <span className="badge badge-neutral">{c.carrier_id}</span>
                   </div>
                   <div className="panel-body">
-                    <div style={{ fontSize: 12, marginBottom: 10, color: '#475569' }}>
-                      <strong>Aliases:</strong> {c.aliases.join(' · ')}
+                    <div style={{ fontSize: 12.5, marginBottom: 10, color: '#475569' }}>
+                      <strong>Also appears on bills as:</strong> {c.aliases.join(' · ')}
                     </div>
-                    <div style={{ fontSize: 12, marginBottom: 10, color: '#475569' }}>
-                      <strong>Allowed Accessorials:</strong>{' '}
+                    <div style={{ fontSize: 12.5, marginBottom: 10, color: '#475569' }}>
+                      <strong>Approved extra fees:</strong>{' '}
                       {Object.keys(c.allowed_accessorials).join(', ')}
                     </div>
-                    <div style={{ fontSize: 11.5, color: '#475569' }}>
+                    <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.5 }}>
                       {Object.entries(c.clauses)
                         .slice(0, 4)
                         .map(([k, v]) => (
-                          <div key={k} style={{ marginBottom: 5 }}>
-                            <code>{k}</code>: {v}
+                          <div key={k} style={{ marginBottom: 6 }}>
+                            <strong>{k.replace('_', ' ')}:</strong> {v}
                           </div>
                         ))}
                     </div>
@@ -727,7 +893,7 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        FreightGuard AI &middot; End-to-End Document AI, Entity Resolution &amp; Hybrid Anomaly Detection Portfolio Project
+        FreightGuard &middot; Automated Shipping Bill Audit &amp; Dispute Helper &middot; Sample test data shown for demonstration
       </footer>
     </div>
   )
