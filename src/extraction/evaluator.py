@@ -11,7 +11,7 @@ from src.extraction.pdf_parser import extract_packet
 
 
 def _resolve_path(rel_or_abs: str) -> Path:
-    p = Path(rel_or_abs)
+    p = Path(str(rel_or_abs).replace("\\", "/"))
     return p if p.is_absolute() else BASE_DIR / p
 
 

@@ -495,12 +495,18 @@ export default function App() {
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/overview').then((r) => {
-        if (!r.ok) throw new Error('Data is not ready yet. Run python run_pipeline.py first.')
+      fetch('/api/overview').then(async (r) => {
+        if (!r.ok) throw new Error(`Overview error (${r.status}): ${await r.text()}`)
         return r.json()
       }),
-      fetch('/api/packets').then((r) => r.json()),
-      fetch('/api/rate-cards').then((r) => r.json()),
+      fetch('/api/packets').then(async (r) => {
+        if (!r.ok) throw new Error(`Packets error (${r.status}): ${await r.text()}`)
+        return r.json()
+      }),
+      fetch('/api/rate-cards').then(async (r) => {
+        if (!r.ok) throw new Error(`Contracts error (${r.status}): ${await r.text()}`)
+        return r.json()
+      }),
     ])
       .then(([ov, pk, rc]) => {
         setOverview(ov)

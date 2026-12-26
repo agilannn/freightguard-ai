@@ -56,7 +56,8 @@ _state = _AppState()
 
 
 def _resolve_path(p: str) -> Path:
-    path = Path(p)
+    normalized = str(p).replace("\\", "/")
+    path = Path(normalized)
     return path if path.is_absolute() else BASE_DIR / path
 
 

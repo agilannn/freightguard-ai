@@ -21,7 +21,7 @@ from src.ml.train_evaluate import train_and_benchmark
 
 
 def _resolve_path(p: str) -> Path:
-    path = Path(p)
+    path = Path(str(p).replace("\\", "/"))
     return path if path.is_absolute() else BASE_DIR / path
 
 

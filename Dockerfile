@@ -6,7 +6,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: Python FastAPI backend + precomputed ML artifacts
+# Stage 2: Python FastAPI backend
 FROM python:3.12-slim
 WORKDIR /app
 
@@ -19,10 +19,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./backend/
 COPY src/ ./src/
-COPY data/ ./data/
-COPY artifacts/ ./artifacts/
 COPY run_pipeline.py ./
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
+
+# Generate data, POSIX-path manifest, models & plots directly inside the Linux runtime
+# so joblib/scikit-learn/numpy versions always match 100% (no Windows->Linux pickle mismatch)
+RUN python run_pipeline.py
 
 EXPOSE 8000
 

@@ -579,9 +579,9 @@ def generate_all(n_shipments: int = 1500, n_pdf_packets: int = 40, seed: int = R
             {
                 "shipment_id": sid,
                 "files": {
-                    "bol": str(bol_path.relative_to(Path.cwd())) if bol_path.is_relative_to(Path.cwd()) else str(bol_path),
-                    "pod": str(pod_path.relative_to(Path.cwd())) if pod_path.is_relative_to(Path.cwd()) else str(pod_path),
-                    "invoice": str(inv_path.relative_to(Path.cwd())) if inv_path.is_relative_to(Path.cwd()) else str(inv_path),
+                    "bol": (bol_path.relative_to(Path.cwd()) if bol_path.is_relative_to(Path.cwd()) else bol_path).as_posix(),
+                    "pod": (pod_path.relative_to(Path.cwd()) if pod_path.is_relative_to(Path.cwd()) else pod_path).as_posix(),
+                    "invoice": (inv_path.relative_to(Path.cwd()) if inv_path.is_relative_to(Path.cwd()) else inv_path).as_posix(),
                 },
                 "ground_truth": row,
                 "messy_aliases": messy,
