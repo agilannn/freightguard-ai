@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import uuid
 from pathlib import Path
 from typing import Any
+
+# Ensure PWA manifest is served with the standard MIME type on all OS/Docker images
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
