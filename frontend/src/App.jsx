@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import DriverApp from './DriverApp.jsx'
 
 const INR = new Intl.NumberFormat('en-IN', {
   style: 'currency',
@@ -470,6 +471,9 @@ function AuditDetailView({ detail }) {
 }
 
 export default function App() {
+  const [driverMode, setDriverMode] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth <= 768,
+  )
   const [tab, setTab] = useState('overview')
   const [overview, setOverview] = useState(null)
   const [packets, setPackets] = useState([])
@@ -563,6 +567,15 @@ export default function App() {
     }
   }
 
+  if (driverMode) {
+    return (
+      <DriverApp
+        packets={packets}
+        onSwitchToDesktop={() => setDriverMode(false)}
+      />
+    )
+  }
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -593,6 +606,17 @@ export default function App() {
               </button>
             ))}
           </nav>
+          <button
+            className="driver-switch-btn"
+            onClick={() => setDriverMode(true)}
+            title="Open mobile driver app view"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="6" y="2" width="12" height="20" rx="2" />
+              <line x1="12" y1="18" x2="12.01" y2="18" />
+            </svg>
+            Driver App
+          </button>
           <span className="status-pill">
             <span className="status-dot" />
             System Ready
