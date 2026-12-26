@@ -150,6 +150,26 @@ const formatDriverValue = (feature, value) => {
   return v.toFixed(2)
 }
 
+const Icon = ({ path, size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {path}
+  </svg>
+)
+
+const ICONS = {
+  doc: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></>,
+  link: <><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></>,
+  shield: <><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></>,
+  mail: <><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,6 12,13 2,6"/></>,
+  download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>,
+  copy: <><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></>,
+  upload: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></>,
+  rupee: <><path d="M6 3h12"/><path d="M6 8h12"/><path d="m6 13 8.5 8"/><path d="M6 13h3"/><path d="M9 13c6.667 0 6.667-10 0-10"/></>,
+  check: <><polyline points="20 6 9 17 4 12"/></>,
+  alert: <><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></>,
+  arrow: <><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></>,
+}
+
 function StatusBadge({ status, flagged }) {
   if (status === 'DISPUTE_OPENED') return <span className="badge badge-critical">Overcharge Found</span>
   if (status === 'MANUAL_REVIEW_ML') return <span className="badge badge-warn">Needs Closer Check</span>
@@ -432,9 +452,11 @@ function AuditDetailView({ detail }) {
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button className="btn btn-sm" onClick={copyMemo}>
+              <Icon path={copied ? ICONS.check : ICONS.copy} size={14} />
               {copied ? 'Copied!' : 'Copy Letter'}
             </button>
             <button className="btn btn-sm btn-primary" onClick={downloadPdf} disabled={pdfBusy}>
+              <Icon path={ICONS.download} size={14} />
               {pdfBusy ? 'Preparing PDF…' : 'Download PDF'}
             </button>
           </div>
@@ -544,30 +566,38 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">FG</div>
+        <div className="brand" onClick={() => setTab('overview')}>
+          <img src="/logo.svg" alt="FreightGuard Logo" className="brand-logo-img" />
           <div>
-            <div className="brand-title">FreightGuard</div>
+            <div className="brand-title">
+              Freight<span>Guard</span>
+            </div>
             <div className="brand-sub">Automated Shipping Bill Checker</div>
           </div>
         </div>
-        <nav className="nav-tabs">
-          {[
-            ['overview', 'Overview'],
-            ['packets', 'Audit Explorer'],
-            ['benchmarks', 'Test Results'],
-            ['upload', 'Check Your PDFs'],
-            ['contracts', 'Contracts'],
-          ].map(([id, label]) => (
-            <button
-              key={id}
-              className={`nav-tab ${tab === id ? 'active' : ''}`}
-              onClick={() => setTab(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
+        <div className="topbar-right">
+          <nav className="nav-tabs">
+            {[
+              ['overview', 'Overview'],
+              ['packets', 'Audit Explorer'],
+              ['benchmarks', 'Test Results'],
+              ['upload', 'Check Your PDFs'],
+              ['contracts', 'Contracts'],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                className={`nav-tab ${tab === id ? 'active' : ''}`}
+                onClick={() => setTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          <span className="status-pill">
+            <span className="status-dot" />
+            System Ready
+          </span>
+        </div>
       </header>
 
       <main className="main-content">
@@ -577,30 +607,66 @@ export default function App() {
 
         {/* OVERVIEW */}
         {overview && tab === 'overview' && (
-          <>
+          <div className="page-anim">
             <div className="hero-card">
-              <div>
-                <h1>Stop Overpaying on Shipping Bills</h1>
+              <div className="hero-left">
+                <div className="hero-eyebrow">
+                  <Icon path={ICONS.shield} size={13} />
+                  Smart Freight Bill Protection
+                </div>
+                <h1>
+                  Stop Overpaying on <span>Shipping Bills</span>
+                </h1>
                 <p>
-                  When a trucking company sends a bill, mistakes often hide inside PDFs — wrong prices,
-                  duplicate invoices, inflated weights, or extra waiting fees. FreightGuard reads your
-                  shipping documents, checks them against your contract, and writes a dispute letter
-                  in seconds.
+                  When a trucking company sends a bill, mistakes often hide inside PDFs — wrong
+                  prices, duplicate invoices, inflated weights, or extra waiting fees. FreightGuard
+                  reads your documents, checks them against your contract, and prepares a dispute
+                  letter PDF in seconds.
                 </p>
+                <div className="hero-actions">
+                  <button className="btn btn-hero-light" onClick={() => setTab('packets')}>
+                    Try Sample Shipments
+                    <Icon path={ICONS.arrow} size={15} />
+                  </button>
+                  <button className="btn btn-hero-outline" onClick={() => setTab('upload')}>
+                    <Icon path={ICONS.upload} size={15} />
+                    Upload Your PDFs
+                  </button>
+                </div>
               </div>
-              <div className="hero-actions">
-                <button className="btn btn-hero-light" onClick={() => setTab('packets')}>
-                  Try Sample Shipments &rarr;
-                </button>
-                <button className="btn btn-hero-outline" onClick={() => setTab('upload')}>
-                  Upload Your PDFs
-                </button>
+
+              <div className="hero-preview">
+                <div className="preview-top">
+                  <span>Example Bill Caught</span>
+                  <span className="preview-badge">Overcharge Found</span>
+                </div>
+                <div className="preview-title">Wrong Waiting-Time Fee</div>
+                <div className="preview-route">
+                  From: Mumbai &rarr; To: Delhi &middot; Signed delivery log checked
+                </div>
+                <div className="preview-stats">
+                  <div className="preview-stat">
+                    <div className="preview-stat-label">Should Be</div>
+                    <div className="preview-stat-val">₹850</div>
+                  </div>
+                  <div className="preview-stat">
+                    <div className="preview-stat-label">Billed</div>
+                    <div className="preview-stat-val">₹5,100</div>
+                  </div>
+                  <div className="preview-stat saved">
+                    <div className="preview-stat-label">Saved</div>
+                    <div className="preview-stat-val">₹4,250</div>
+                  </div>
+                </div>
               </div>
             </div>
 
             <div className="steps-grid">
               <div className="step-card">
-                <div className="step-num">1</div>
+                <div className="step-head">
+                  <span className="step-icon blue"><Icon path={ICONS.doc} size={18} /></span>
+                  <span className="step-num">Step 1</span>
+                </div>
                 <h3 className="step-title">Read the 3 PDFs</h3>
                 <p className="step-desc">
                   Opens the Pickup Receipt (BoL), Delivery Receipt (POD), and Shipping Bill (Invoice)
@@ -608,15 +674,21 @@ export default function App() {
                 </p>
               </div>
               <div className="step-card">
-                <div className="step-num">2</div>
+                <div className="step-head">
+                  <span className="step-icon"><Icon path={ICONS.link} size={18} /></span>
+                  <span className="step-num">Step 2</span>
+                </div>
                 <h3 className="step-title">Match to Your Contract</h3>
                 <p className="step-desc">
                   Connects the right route and company even when names are spelled differently (like
-                  &ldquo;JNPT Nhava Sheva&rdquo; vs. &ldquo;INNSA&rdquo;).
+                  &ldquo;JNPT Nhava Sheva&rdquo; vs. &ldquo;Mumbai&rdquo;).
                 </p>
               </div>
               <div className="step-card">
-                <div className="step-num">3</div>
+                <div className="step-head">
+                  <span className="step-icon amber"><Icon path={ICONS.alert} size={18} /></span>
+                  <span className="step-num">Step 3</span>
+                </div>
                 <h3 className="step-title">Spot Billing Mistakes</h3>
                 <p className="step-desc">
                   Checks 7 contract rules and also flags sneaky small overcharges stacked across
@@ -624,39 +696,54 @@ export default function App() {
                 </p>
               </div>
               <div className="step-card">
-                <div className="step-num">4</div>
-                <h3 className="step-title">Write the Dispute Letter</h3>
+                <div className="step-head">
+                  <span className="step-icon red"><Icon path={ICONS.mail} size={18} /></span>
+                  <span className="step-num">Step 4</span>
+                </div>
+                <h3 className="step-title">Download Dispute Letter</h3>
                 <p className="step-desc">
-                  Prepares a clear, ready-to-send email showing what was billed, what was agreed, and
-                  exactly how much should be refunded.
+                  Prepares a clear, ready-to-send PDF letter showing what was billed, what was agreed,
+                  and exactly how much to ask back.
                 </p>
               </div>
             </div>
 
             <div className="kpi-grid">
               <div className="kpi-card accent-teal">
-                <div className="kpi-label">Overcharges Caught</div>
+                <div className="kpi-top">
+                  <div className="kpi-label">Overcharges Caught</div>
+                  <span className="kpi-icon-dot"><Icon path={ICONS.shield} size={15} /></span>
+                </div>
                 <div className="kpi-value">{smartRow?.recovery_rate_pct.toFixed(1)}%</div>
                 <div className="kpi-meta">
                   Of all extra charges in {overview.dataset_summary.test_size} test bills
                 </div>
               </div>
               <div className="kpi-card accent-navy">
-                <div className="kpi-label">Money Saved (Test Set)</div>
+                <div className="kpi-top">
+                  <div className="kpi-label">Money Saved (Test Set)</div>
+                  <span className="kpi-icon-dot"><Icon path={ICONS.rupee} size={15} /></span>
+                </div>
                 <div className="kpi-value">{INR.format(smartRow?.recovered_inr || 0)}</div>
                 <div className="kpi-meta">
                   Standard checks saved {INR.format(rulesRow?.recovered_inr || 0)}
                 </div>
               </div>
               <div className="kpi-card accent-amber">
-                <div className="kpi-label">PDF Reading Accuracy</div>
+                <div className="kpi-top">
+                  <div className="kpi-label">PDF Reading Accuracy</div>
+                  <span className="kpi-icon-dot"><Icon path={ICONS.doc} size={15} /></span>
+                </div>
                 <div className="kpi-value">{pct(overview.extraction_benchmark.micro_f1)}</div>
                 <div className="kpi-meta">
                   Tested on {overview.extraction_benchmark.n_pdfs} sample PDF documents
                 </div>
               </div>
               <div className="kpi-card accent-red">
-                <div className="kpi-label">Documents Matched</div>
+                <div className="kpi-top">
+                  <div className="kpi-label">Documents Matched</div>
+                  <span className="kpi-icon-dot"><Icon path={ICONS.check} size={15} /></span>
+                </div>
                 <div className="kpi-value">{pct(overview.matching_benchmark.full_match_rate)}</div>
                 <div className="kpi-meta">
                   Even with different carrier &amp; port names
@@ -752,12 +839,12 @@ export default function App() {
                 </table>
               </div>
             </div>
-          </>
+          </div>
         )}
 
         {/* AUDIT EXPLORER */}
         {overview && tab === 'packets' && (
-          <>
+          <div className="page-anim">
             <div className="page-header">
               <div>
                 <h1 className="page-title">Sample Shipment Audit Explorer</h1>
@@ -852,12 +939,12 @@ export default function App() {
                 )}
               </div>
             </div>
-          </>
+          </div>
         )}
 
         {/* TEST RESULTS */}
         {overview && tab === 'benchmarks' && (
-          <>
+          <div className="page-anim">
             <div className="page-header">
               <div>
                 <h1 className="page-title">Test Results &amp; Visual Charts</h1>
@@ -914,12 +1001,12 @@ export default function App() {
                 ))}
               </div>
             </div>
-          </>
+          </div>
         )}
 
         {/* CHECK YOUR PDFS */}
         {tab === 'upload' && (
-          <>
+          <div className="page-anim">
             <div className="page-header">
               <div>
                 <h1 className="page-title">Check Your Own Shipping PDFs</h1>
@@ -934,20 +1021,33 @@ export default function App() {
                 {uploadError && <div className="error-banner">{uploadError}</div>}
                 <form onSubmit={handleUploadAudit}>
                   <div className="upload-grid">
-                    <div className="upload-slot">
-                      <label>1. Pickup Receipt (BoL PDF)</label>
+                    <div className={`upload-slot ${bolFile ? 'has-file' : ''}`}>
+                      <label>
+                        <Icon path={bolFile ? ICONS.check : ICONS.doc} size={15} />
+                        1. Pickup Receipt (BoL PDF)
+                      </label>
                       <input type="file" accept=".pdf" onChange={(e) => setBolFile(e.target.files?.[0] || null)} />
+                      {bolFile && <div className="upload-picked">Selected: {bolFile.name}</div>}
                     </div>
-                    <div className="upload-slot">
-                      <label>2. Delivery Receipt (POD PDF)</label>
+                    <div className={`upload-slot ${podFile ? 'has-file' : ''}`}>
+                      <label>
+                        <Icon path={podFile ? ICONS.check : ICONS.doc} size={15} />
+                        2. Delivery Receipt (POD PDF)
+                      </label>
                       <input type="file" accept=".pdf" onChange={(e) => setPodFile(e.target.files?.[0] || null)} />
+                      {podFile && <div className="upload-picked">Selected: {podFile.name}</div>}
                     </div>
-                    <div className="upload-slot">
-                      <label>3. Shipping Bill (Invoice PDF)</label>
+                    <div className={`upload-slot ${invFile ? 'has-file' : ''}`}>
+                      <label>
+                        <Icon path={invFile ? ICONS.check : ICONS.doc} size={15} />
+                        3. Shipping Bill (Invoice PDF)
+                      </label>
                       <input type="file" accept=".pdf" onChange={(e) => setInvFile(e.target.files?.[0] || null)} />
+                      {invFile && <div className="upload-picked">Selected: {invFile.name}</div>}
                     </div>
                   </div>
                   <button className="btn btn-primary" type="submit" disabled={uploadBusy}>
+                    <Icon path={ICONS.upload} size={15} />
                     {uploadBusy ? 'Checking documents…' : 'Check These 3 PDFs'}
                   </button>
                 </form>
@@ -955,12 +1055,12 @@ export default function App() {
             </div>
 
             {uploadResult && <AuditDetailView detail={uploadResult} />}
-          </>
+          </div>
         )}
 
         {/* CONTRACTS */}
         {tab === 'contracts' && (
-          <>
+          <div className="page-anim">
             <div className="page-header">
               <div>
                 <h1 className="page-title">Agreed Carrier Contracts</h1>
@@ -1002,12 +1102,13 @@ export default function App() {
                 </div>
               ))}
             </div>
-          </>
+          </div>
         )}
       </main>
 
       <footer className="footer">
-        FreightGuard &middot; Automated Shipping Bill Audit &amp; Dispute Helper &middot; Sample test data shown for demonstration
+        <img src="/logo.svg" alt="FreightGuard" />
+        <strong>FreightGuard</strong> &middot; Automated Shipping Bill Checker &amp; Dispute Protection &middot; Sample data shown for demonstration
       </footer>
     </div>
   )

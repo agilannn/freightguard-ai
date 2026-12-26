@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/freightguard-logo.svg" alt="FreightGuard Logo" width="640" />
+</p>
+
 # FreightGuard AI — Smart Freight Bill Checker
 
 > **In one sentence:** FreightGuard AI reads shipping documents (PDFs), compares them against the agreed carrier contract, automatically catches billing mistakes and hidden overcharges, and writes a ready-to-send dispute memo.
